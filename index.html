@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#f2f2f2" id="themeColorMeta">
+  <title>RSS // DOT MATRIX FEED</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23141414'/%3E%3Ccircle cx='11' cy='11' r='2.5' fill='%23ffffff'/%3E%3Ccircle cx='21' cy='11' r='2.5' fill='%23ffffff'/%3E%3Ccircle cx='11' cy='21' r='2.5' fill='%23ffffff'/%3E%3Ccircle cx='21' cy='21' r='2.5' fill='%23e53935'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      const DEFAULT_LAT = 34.6937;  // 緯度（デフォルト: 大阪付近）
+      const DEFAULT_LNG = 135.5023; // 経度（デフォルト: 大阪付近）
+      const JST_OFFSET_MS = 9 * 3600000;
+      const THEME_KEY = 'dot_matrix_rss_theme_v1';
+
+      function getJstDateParts(ms) {
+        const d = new Date(ms + JST_OFFSET_MS);
+        return {
+          year: d.getUTCFullYear(),
+          month: d.getUTCMonth(),
+          day: d.getUTCDate()
+        };
+      }
+
+      function formatJstHHMM(ms) {
+        const d = new Date(ms + JST_OFFSET_MS);
+        return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+      }
+
+      // NOAAの簡易太陽位置式で当日の日の出・日の入り時刻(UNIX ms)を計算
+      function calcSunTimes(nowMs, lat, lng) {
+        const { year, month, day } = getJstDateParts(nowMs);
+        const todayUtcMidnight = Date.UTC(year, month, day);
+        const startOfYear = Date.UTC(year, 0, 0);
+        const dayOfYear = Math.floor((todayUtcMidnight - startOfYear) / 86400000);
+        const daysInYear = ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 366 : 365;
+
+        const rad = Math.PI / 180;
+        const deg = 180 / Math.PI;
+        const gamma = (2 * Math.PI / daysInYear) * (dayOfYear - 1);
+
+        const eqtime = 229.18 * (
+          0.000075
+          + 0.001868 * Math.cos(gamma)
+          - 0.032077 * Math.sin(gamma)
+          - 0.014615 * Math.cos(2 * gamma)
+          - 0.040849 * Math.sin(2 * gamma)
+        );
+
+        const decl = 0.006918
+          - 0.399912 * Math.cos(gamma)
+          + 0.070257 * Math.sin(gamma)
+          - 0.006758 * Math.cos(2 * gamma)
+          + 0.000907 * Math.sin(2 * gamma)
+          - 0.002697 * Math.cos(3 * gamma)
+          + 0.00148  * Math.sin(3 * gamma);
+
+        const latRad = lat * rad;
+        const cosHa = Math.cos(90.833 * rad) / (Math.cos(latRad) * Math.cos(decl))
+                    - Math.tan(latRad) * Math.tan(decl);
+
+        if (cosHa >= 1) {
+          return { alwaysNight: true, alwaysDay: false, sunriseMs: null, sunsetMs: null };
+        }
+        if (cosHa <= -1) {
+          return { alwaysNight: false, alwaysDay: true, sunriseMs: null, sunsetMs: null };
+        }
+
+        const haDeg = Math.acos(cosHa) * deg;
+        const sunriseUtcMin = 720 - 4 * (lng + haDeg) - eqtime;
+        const sunsetUtcMin  = 720 - 4 * (lng - haDeg) - eqtime;
+
+        return {
+          alwaysNight: false,
+          alwaysDay: false,
+          sunriseMs: todayUtcMidnight + sunriseUtcMin * 60000,
+          sunsetMs: todayUtcMidnight + sunsetUtcMin * 60000
+        };
+      }
+
+      function readThemeMode() {
+        try {
+          const v = localStorage.getItem(THEME_KEY);
+          return (v === 'auto' || v === 'dark' || v === 'light') ? v : 'auto';
+        } catch (e) {
+          return 'auto';
+        }
+      }
+
+      function saveThemeMode(mode) {
+        try {
+          localStorage.setItem(THEME_KEY, mode);
+        } catch (e) {}
+      }
+
+      function resolveTheme(mode, nowMs) {
+        const sun = calcSunTimes(nowMs, DEFAULT_LAT, DEFAULT_LNG);
+        const isNight = sun.alwaysNight
+          ? true
+          : sun.alwaysDay
+            ? false
+            : (nowMs < sun.sunriseMs || nowMs >= sun.sunsetMs);
+        const theme = mode === 'auto' ? (isNight ? 'dark' : 'light') : mode;
+        return { theme, isNight, sun };
+      }
+
+      const initialMode = readThemeMode();
+      const initial = resolveTheme(initialMode, Date.now());
+      document.documentElement.setAttribute('data-theme', initial.theme);
+
+      const themeColorMeta = document.getElementById('themeColorMeta');
+      if (themeColorMeta) {
+        themeColorMeta.setAttribute('content', initial.theme === 'dark' ? '#0a0a0a' : '#f2f2f2');
+      }
+
+      window.__dotRssTheme = {
+        formatJstHHMM,
+        readThemeMode,
+        saveThemeMode,
+        resolveTheme
+      };
+    })();
+  </script>
+  <style>
+    :root {
+      --bg-outer: #f2f2f2;
+      --bg-dot: #d6d6d6;
+      --surface: #ffffff;
+      --surface-muted: #f7f7f7;
+      --surface-sub: #fcfcfc;
+      --ink: #141414;
+      --ink-sub: #666666;
+      --ink-dim: #9a9a9a;
+      --line: #e2e2e2;
+      --line-dot: #bdbdbd;
+      --accent-red: #e53935;
+      --accent-pulse: rgba(229, 57, 53, 0.45);
+      --shadow-win: 0 12px 32px rgba(0, 0, 0, 0.04);
+      --font-dot: 'DotGothic16', monospace;
+      --font-mono: 'IBM Plex Mono', 'Noto Sans JP', monospace;
+      --font-sans: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    :root[data-theme="dark"] {
+      --bg-outer: #0a0a0a;
+      --bg-dot: #262626;
+      --surface: #141414;
+      --surface-muted: #1e1e1e;
+      --surface-sub: #101010;
+      --ink: #f0f0f0;
+      --ink-sub: #a8a8a8;
+      --ink-dim: #6f6f6f;
+      --line: #2a2a2a;
+      --line-dot: #3d3d3d;
+      --accent-red: #ff453a;
+      --accent-pulse: rgba(255, 69, 58, 0.5);
+      --shadow-win: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px 14px 48px;
+      background-color: var(--bg-outer);
+      background-image: radial-gradient(var(--bg-dot) 1.1px, transparent 1.1px);
+      background-size: 16px 16px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    /* 外枠：13 Dot Matrix Mono ウィンドウ風 */
+    .window {
+      max-width: 920px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1.5px solid var(--line);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: var(--shadow-win);
+      transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    /* ウィンドウ上部バー */
+    .window-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      transition: background-color 0.25s ease, border-color 0.25s ease;
+    }
+
+    .window-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .window-dots span {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--ink);
+      display: block;
+    }
+
+    .window-title {
+      font-family: var(--font-dot);
+      font-size: 14px;
+      letter-spacing: 0.12em;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .bar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .live-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--ink-sub);
+    }
+
+    .red-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-red);
+      box-shadow: 0 0 0 0 var(--accent-pulse);
+      animation: pulse-dot 2.4s infinite;
+    }
+
+    @keyframes pulse-dot {
+      0% { box-shadow: 0 0 0 0 var(--accent-pulse); }
+      70% { box-shadow: 0 0 0 6px rgba(229, 57, 53, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0); }
+    }
+
+    /* 3x3 ドットグリッド更新ボタン */
+    .grid-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      display: grid;
+      grid-template-columns: repeat(3, 3.5px);
+      gap: 2.5px;
+      place-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .grid-btn:hover {
+      background: var(--surface-muted);
+      border-color: var(--line);
+    }
+
+    .grid-btn:active {
+      transform: scale(0.94);
+    }
+
+    .grid-btn i {
+      width: 3.5px;
+      height: 3.5px;
+      border-radius: 50%;
+      background: var(--ink);
+      display: block;
+    }
+
+    .grid-btn.loading i {
+      animation: blink 0.8s infinite alternate;
+    }
+
+    @keyframes blink {
+      from { opacity: 0.2; }
+      to { opacity: 1; }
+    }
+
+    /* ダッシュボード概要エリア */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 160px 1fr;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .hero-ring-panel {
+      padding: 20px;
+      border-right: 1px dashed var(--line-dot);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .dot-ring-wrap {
+      position: relative;
+      width: 72px;
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink);
+    }
+
+    .dot-ring-svg {
+      width: 72px;
+      height: 72px;
+      position: absolute;
+      inset: 0;
+      color: var(--ink);
+    }
+
+    .dot-ring-svg.spinning {
+      animation: spin 2.2s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .ring-count {
+      font-family: var(--font-dot);
+      font-size: 20px;
+      line-height: 1;
+      color: var(--ink);
+    }
+
+    .ring-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--ink-dim);
+      text-transform: uppercase;
+    }
+
+    .hero-stats-panel {
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .stats-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 18px 26px;
+    }
+
+    .stat-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .stat-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--ink-dim);
+    }
+
+    .stat-value {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* コントロール（検索＋ピル＋トグル） */
+    .controls {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: var(--surface-sub);
+      transition: background-color 0.25s ease, border-color 0.25s ease;
+    }
+
+    .search-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .search-input {
+      flex: 1;
+      min-width: 200px;
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 1.5px dotted var(--line-dot);
+      background: var(--surface);
+      font-family: var(--font-sans);
+      font-size: 16px; /* iOSの自動ズーム防止 */
+      color: var(--ink);
+      outline: none;
+      transition: border-color 0.15s ease, border-style 0.15s ease, background-color 0.25s ease, color 0.25s ease;
+    }
+
+    .search-input:focus {
+      border-style: solid;
+      border-color: var(--ink);
+    }
+
+    .search-input::placeholder {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-dim);
+    }
+
+    .toggles-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .toggle-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: var(--ink-sub);
+    }
+
+    .toggle-btn {
+      position: relative;
+      width: 42px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1.5px dotted var(--ink-dim);
+      background: var(--surface);
+      padding: 0;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .toggle-btn::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: var(--ink-dim);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .toggle-btn[aria-pressed="true"] {
+      background: var(--ink);
+      border-style: solid;
+      border-color: var(--ink);
+    }
+
+    .toggle-btn[aria-pressed="true"]::after {
+      background: var(--surface);
+      transform: translateX(20px);
+    }
+
+    /* サイト絞り込み・テーマ切替ピル */
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+
+    .filter-pills::-webkit-scrollbar {
+      display: none;
+    }
+
+    .pill {
+      flex: 0 0 auto;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px dotted var(--ink-dim);
+      background: var(--surface);
+      color: var(--ink-sub);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .pill:hover {
+      border-style: solid;
+      border-color: var(--ink);
+      color: var(--ink);
+    }
+
+    .pill.active {
+      background: var(--ink);
+      border-style: solid;
+      border-color: var(--ink);
+      color: var(--surface);
+    }
+
+    .theme-pill {
+      padding: 5px 12px;
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
+    }
+
+    /* 記事一覧 */
+    .article-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .article-item {
+      border-bottom: 1px dotted var(--line-dot);
+    }
+
+    .article-item:last-child {
+      border-bottom: none;
+    }
+
+    .article-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 22px;
+      text-decoration: none;
+      color: var(--ink);
+      transition: background 0.12s ease;
+    }
+
+    .article-link:hover {
+      background: var(--surface-muted);
+    }
+
+    .article-item.is-read .article-link {
+      opacity: 0.45;
+    }
+
+    .article-body {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .article-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-sub);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ink);
+      flex: 0 0 auto;
+    }
+
+    .status-dot.today {
+      background: var(--accent-red);
+    }
+
+    .article-item.is-read .status-dot {
+      background: transparent;
+      border: 1px solid var(--ink-dim);
+    }
+
+    .source-tag {
+      padding: 1px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 10px;
+      color: var(--ink);
+      letter-spacing: 0.02em;
+    }
+
+    .new-tag {
+      font-family: var(--font-dot);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: var(--accent-red);
+    }
+
+    .article-title {
+      font-size: 15px;
+      font-weight: 500;
+      line-height: 1.5;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .arrow-icon {
+      flex: 0 0 auto;
+      color: var(--ink-dim);
+      font-family: var(--font-dot);
+      font-size: 16px;
+      transition: transform 0.15s ease, color 0.15s ease;
+    }
+
+    .article-link:hover .arrow-icon {
+      transform: translateX(3px);
+      color: var(--ink);
+    }
+
+    /* コンパクト表示モード */
+    .compact .article-link {
+      padding: 10px 20px;
+    }
+
+    .compact .article-body {
+      flex-direction: row;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .compact .article-meta {
+      flex: 0 0 auto;
+      flex-wrap: nowrap;
+    }
+
+    .compact .article-title {
+      font-size: 13.5px;
+      line-height: 1.4;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 状態表示＆ページネーション */
+    .state-box {
+      padding: 48px 20px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-sub);
+      letter-spacing: 0.06em;
+    }
+
+    .footer-bar {
+      padding: 16px 20px 20px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: var(--surface-sub);
+      transition: background-color 0.25s ease, border-color 0.25s ease;
+    }
+
+    .footer-meta {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-dim);
+      letter-spacing: 0.04em;
+    }
+
+    .action-btn {
+      padding: 8px 22px;
+      border-radius: 999px;
+      border: 1.5px solid var(--ink);
+      background: var(--ink);
+      color: var(--surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.1s ease;
+    }
+
+    .action-btn:hover {
+      opacity: 0.85;
+    }
+
+    .action-btn:active {
+      transform: scale(0.97);
+    }
+
+    .action-btn.ghost {
+      background: var(--surface);
+      color: var(--ink);
+      border-style: dotted;
+      border-color: var(--ink-dim);
+    }
+
+    .action-btn.ghost:hover {
+      border-style: solid;
+      border-color: var(--ink);
+    }
+
+    /* モバイル最適化 */
+    @media (max-width: 640px) {
+      body {
+        padding: 10px 8px 36px;
+      }
+
+      .window {
+        border-radius: 16px;
+      }
+
+      .window-bar {
+        padding: 12px 14px;
+      }
+
+      .hero-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .hero-ring-panel {
+        flex-direction: row;
+        border-right: none;
+        border-bottom: 1px dashed var(--line-dot);
+        padding: 14px 18px;
+        gap: 16px;
+        justify-content: flex-start;
+      }
+
+      .hero-stats-panel {
+        padding: 14px 18px;
+      }
+
+      .controls {
+        padding: 12px 14px;
+      }
+
+      .article-link {
+        padding: 14px 14px;
+        gap: 10px;
+      }
+
+      .article-title {
+        font-size: 14.5px;
+      }
+
+      .compact .article-body {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+      }
+
+      .compact .article-title {
+        white-space: normal;
+      }
+
+      .footer-bar {
+        padding: 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="window">
+    <!-- ウィンドウバー -->
+    <header class="window-bar">
+      <div class="window-dots" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <div class="window-title">RSS // FEED READER</div>
+      <div class="bar-right">
+        <span class="live-indicator"><span class="red-dot"></span>SYNC</span>
+        <button class="grid-btn" id="refreshBtn" type="button" title="再読み込み" aria-label="再読み込み">
+          <i></i><i></i><i></i>
+          <i></i><i></i><i></i>
+          <i></i><i></i><i></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- サマリー・ドットリング -->
+    <section class="hero-grid">
+      <div class="hero-ring-panel">
+        <div class="dot-ring-wrap">
+          <svg class="dot-ring-svg spinning" id="dotRingSvg" viewBox="0 0 72 72" aria-hidden="true"></svg>
+          <span class="ring-count" id="visibleCount">--</span>
+        </div>
+        <span class="ring-label">ARTICLES</span>
+      </div>
+      <div class="hero-stats-panel">
+        <div class="stats-row">
+          <div class="stat-item">
+            <span class="stat-label">TODAY</span>
+            <span class="stat-value" id="todayCount">--</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">UNREAD</span>
+            <span class="stat-value" id="unreadCount">--</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">SUN (JST)</span>
+            <span class="stat-value" id="sunRange">--:--–--:--</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">LAST LOAD</span>
+            <span class="stat-value" id="fetchedAt">--/-- --:--</span>
+          </div>
+        </div>
+        <div class="filter-pills" id="sourcePills">
+          <button class="pill active" type="button" data-source="ALL">ALL</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 検索＆スイッチ -->
+    <section class="controls">
+      <div class="search-row">
+        <input type="search" id="searchInput" class="search-input" placeholder="SEARCH HEADLINES..." aria-label="記事を検索">
+        <div class="toggles-group">
+          <label class="toggle-item">
+            <button type="button" class="toggle-btn" id="unreadToggle" aria-pressed="false" aria-label="未読のみ表示"></button>
+            <span>UNREAD</span>
+          </label>
+          <label class="toggle-item">
+            <button type="button" class="toggle-btn" id="compactToggle" aria-pressed="false" aria-label="コンパクト表示"></button>
+            <span>COMPACT</span>
+          </label>
+          <button type="button" class="pill theme-pill" id="themeBtn" title="テーマ切替（AUTO / DARK / LIGHT）">AUTO</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 記事リスト -->
+    <main>
+      <div class="state-box" id="stateBox">LOADING FEED...</div>
+      <ul class="article-list" id="articleList"></ul>
+    </main>
+
+    <!-- フッター -->
+    <footer class="footer-bar">
+      <span class="footer-meta" id="footerMeta">DOT MATRIX MONO // v2.0</span>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="action-btn ghost" id="markAllReadBtn" type="button">MARK READ</button>
+        <button class="action-btn" id="loadMoreBtn" type="button" hidden>LOAD MORE</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      // ▼ ここに手順1で発行した GAS のウェブアプリ URL（末尾が /exec）を貼り付けてください
+      const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbw6-3vn0yxtY3OhmBIEnaZO2qP_IwwA-6Qr2GR4h266iCFbSoD3RsCPb1LooV05iZ1B/exec';
+      const FETCH_LIMIT = 300;
+      const PAGE_SIZE = 30;
+      const STORAGE_KEY = 'dot_matrix_rss_read_v1';
+      const THEME_MODES = ['auto', 'dark', 'light'];
+      const themeApi = window.__dotRssTheme;
+
+      const state = {
+        allArticles: [],
+        sources: [],
+        today: '',
+        fetchedAt: '',
+        activeSource: 'ALL',
+        query: '',
+        unreadOnly: false,
+        compact: false,
+        displayLimit: PAGE_SIZE,
+        themeMode: themeApi.readThemeMode(),
+        readUrls: new Set(),
+        reqId: 0
+      };
+
+      const el = {
+        themeColorMeta: document.getElementById('themeColorMeta'),
+        dotRingSvg: document.getElementById('dotRingSvg'),
+        refreshBtn: document.getElementById('refreshBtn'),
+        visibleCount: document.getElementById('visibleCount'),
+        todayCount: document.getElementById('todayCount'),
+        unreadCount: document.getElementById('unreadCount'),
+        sunRange: document.getElementById('sunRange'),
+        fetchedAt: document.getElementById('fetchedAt'),
+        sourcePills: document.getElementById('sourcePills'),
+        searchInput: document.getElementById('searchInput'),
+        unreadToggle: document.getElementById('unreadToggle'),
+        compactToggle: document.getElementById('compactToggle'),
+        themeBtn: document.getElementById('themeBtn'),
+        stateBox: document.getElementById('stateBox'),
+        articleList: document.getElementById('articleList'),
+        loadMoreBtn: document.getElementById('loadMoreBtn'),
+        markAllReadBtn: document.getElementById('markAllReadBtn'),
+        footerMeta: document.getElementById('footerMeta')
+      };
+
+      function applyTheme() {
+        const res = themeApi.resolveTheme(state.themeMode, Date.now());
+        document.documentElement.setAttribute('data-theme', res.theme);
+
+        if (el.themeColorMeta) {
+          el.themeColorMeta.setAttribute('content', res.theme === 'dark' ? '#0a0a0a' : '#f2f2f2');
+        }
+
+        if (res.sun.alwaysNight) {
+          el.sunRange.textContent = 'ALL NIGHT';
+        } else if (res.sun.alwaysDay) {
+          el.sunRange.textContent = 'ALL DAY';
+        } else {
+          el.sunRange.textContent =
+            themeApi.formatJstHHMM(res.sun.sunriseMs) + '–' + themeApi.formatJstHHMM(res.sun.sunsetMs);
+        }
+
+        if (state.themeMode === 'auto') {
+          el.themeBtn.textContent = res.isNight ? 'AUTO · NIGHT' : 'AUTO · DAY';
+          el.themeBtn.classList.toggle('active', res.isNight);
+        } else if (state.themeMode === 'dark') {
+          el.themeBtn.textContent = 'MODE · DARK';
+          el.themeBtn.classList.add('active');
+        } else {
+          el.themeBtn.textContent = 'MODE · LIGHT';
+          el.themeBtn.classList.remove('active');
+        }
+      }
+
+      // 円形ドットマトリックスリングをSVGで描画（currentColorでダークモード追従）
+      function renderDotRing() {
+        const ns = 'http://www.w3.org/2000/svg';
+        const total = 24;
+        const cx = 36, cy = 36, radius = 30;
+        for (let i = 0; i < total; i++) {
+          const angle = (i / total) * Math.PI * 2 - Math.PI / 2;
+          const x = cx + Math.cos(angle) * radius;
+          const y = cy + Math.sin(angle) * radius;
+          const t = i / total;
+          const dotR = 0.8 + t * 2.1;
+          const circle = document.createElementNS(ns, 'circle');
+          circle.setAttribute('cx', x.toFixed(2));
+          circle.setAttribute('cy', y.toFixed(2));
+          circle.setAttribute('r', dotR.toFixed(2));
+          circle.setAttribute('fill', 'currentColor');
+          circle.setAttribute('opacity', (0.2 + t * 0.8).toFixed(2));
+          el.dotRingSvg.appendChild(circle);
+        }
+      }
+
+      function loadReadState() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+          if (Array.isArray(saved)) {
+            state.readUrls = new Set(saved.slice(-1000));
+          }
+        } catch (e) {}
+      }
+
+      function saveReadState() {
+        try {
+          const list = Array.from(state.readUrls).slice(-1000);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+        } catch (e) {}
+      }
+
+      function safeUrl(url) {
+        return /^https?:\/\//i.test(url) ? url : '#';
+      }
+
+      function isToday(dateStr) {
+        return Boolean(state.today && dateStr && dateStr.startsWith(state.today));
+      }
+
+      function getFilteredArticles() {
+        const q = state.query.trim().toLowerCase();
+        return state.allArticles.filter(item => {
+          if (state.activeSource !== 'ALL' && item.source !== state.activeSource) return false;
+          if (state.unreadOnly && state.readUrls.has(item.url)) return false;
+          if (q) {
+            const hay = (item.title + ' ' + item.source).toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function renderSourcePills() {
+        el.sourcePills.textContent = '';
+        const names = ['ALL', ...state.sources];
+        names.forEach(name => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pill' + (state.activeSource === name ? ' active' : '');
+          btn.textContent = name;
+          btn.addEventListener('click', () => {
+            state.activeSource = name;
+            state.displayLimit = PAGE_SIZE;
+            renderSourcePills();
+            renderArticles();
+          });
+          el.sourcePills.appendChild(btn);
+        });
+      }
+
+      function updateStats(filtered) {
+        el.visibleCount.textContent = String(filtered.length);
+        const todayNum = state.allArticles.filter(a => isToday(a.date)).length;
+        const unreadNum = state.allArticles.filter(a => !state.readUrls.has(a.url)).length;
+        el.todayCount.textContent = String(todayNum);
+        el.unreadCount.textContent = String(unreadNum);
+        el.fetchedAt.textContent = state.fetchedAt ? state.fetchedAt.slice(5) : '--/-- --:--';
+        el.footerMeta.textContent =
+          `SHOWING ${Math.min(filtered.length, state.displayLimit)} / ${filtered.length} ARTICLES`;
+      }
+
+      function renderArticles() {
+        const filtered = getFilteredArticles();
+        updateStats(filtered);
+
+        el.articleList.className = 'article-list' + (state.compact ? ' compact' : '');
+        el.articleList.textContent = '';
+
+        if (filtered.length === 0) {
+          el.stateBox.style.display = 'block';
+          el.stateBox.textContent = 'NO ARTICLES FOUND.';
+          el.loadMoreBtn.hidden = true;
+          return;
+        }
+
+        el.stateBox.style.display = 'none';
+        const visible = filtered.slice(0, state.displayLimit);
+
+        visible.forEach(item => {
+          const li = document.createElement('li');
+          const read = state.readUrls.has(item.url);
+          const today = isToday(item.date);
+          li.className = 'article-item' + (read ? ' is-read' : '');
+
+          const a = document.createElement('a');
+          a.className = 'article-link';
+          a.href = safeUrl(item.url);
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.addEventListener('click', () => {
+            if (item.url) {
+              state.readUrls.add(item.url);
+              saveReadState();
+              li.classList.add('is-read');
+              updateStats(getFilteredArticles());
+            }
+          });
+
+          const body = document.createElement('div');
+          body.className = 'article-body';
+
+          const meta = document.createElement('div');
+          meta.className = 'article-meta';
+
+          const dot = document.createElement('span');
+          dot.className = 'status-dot' + (today ? ' today' : '');
+          meta.appendChild(dot);
+
+          if (item.date) {
+            const dateSpan = document.createElement('span');
+            dateSpan.textContent = item.date.slice(5);
+            meta.appendChild(dateSpan);
+          }
+
+          if (item.source) {
+            const srcSpan = document.createElement('span');
+            srcSpan.className = 'source-tag';
+            srcSpan.textContent = item.source;
+            meta.appendChild(srcSpan);
+          }
+
+          if (today && !read) {
+            const newSpan = document.createElement('span');
+            newSpan.className = 'new-tag';
+            newSpan.textContent = 'NEW';
+            meta.appendChild(newSpan);
+          }
+
+          const title = document.createElement('div');
+          title.className = 'article-title';
+          title.textContent = item.title || '(無題)';
+
+          body.appendChild(meta);
+          body.appendChild(title);
+
+          const arrow = document.createElement('span');
+          arrow.className = 'arrow-icon';
+          arrow.setAttribute('aria-hidden', 'true');
+          arrow.textContent = '→';
+
+          a.appendChild(body);
+          a.appendChild(arrow);
+          li.appendChild(a);
+          el.articleList.appendChild(li);
+        });
+
+        el.loadMoreBtn.hidden = filtered.length <= state.displayLimit;
+      }
+
+      function setLoading(loading) {
+        el.refreshBtn.classList.toggle('loading', loading);
+        el.dotRingSvg.classList.toggle('spinning', loading);
+      }
+
+      function fetchFeedData() {
+        const reqId = ++state.reqId;
+        setLoading(true);
+        el.stateBox.style.display = 'block';
+        el.stateBox.textContent = 'LOADING FEED...';
+        el.articleList.textContent = '';
+
+        if (!GAS_API_URL || GAS_API_URL.includes('XXXXXXXXXXXX') || !/^https:\/\//i.test(GAS_API_URL)) {
+          setLoading(false);
+          el.stateBox.textContent = 'index.html の GAS_API_URL を手順1の /exec URL に書き換えてください。';
+          return;
+        }
+
+        const sep = GAS_API_URL.includes('?') ? '&' : '?';
+        // カスタムヘッダーを付けるとCORSプリフライトが発生するため、単純GET＋クエリで取得する
+        const apiUrl = `${GAS_API_URL}${sep}limit=${FETCH_LIMIT}&_t=${Date.now()}`;
+
+        fetch(apiUrl, { method: 'GET', redirect: 'follow' })
+          .then(res => {
+            if (!res.ok) {
+              throw new Error('HTTP ' + res.status);
+            }
+            return res.text();
+          })
+          .then(text => {
+            if (reqId !== state.reqId) return;
+            let data;
+            try {
+              data = JSON.parse(text);
+            } catch (e) {
+              throw new Error('JSON以外の応答が返りました（GASの公開設定が「全員」か確認してください）');
+            }
+            if (data && data.error) {
+              throw new Error(data.error);
+            }
+            setLoading(false);
+            state.allArticles = data.articles || [];
+            state.sources = data.sources || [];
+            state.today = data.today || '';
+            state.fetchedAt = data.fetchedAt || '';
+            state.displayLimit = PAGE_SIZE;
+            renderSourcePills();
+            renderArticles();
+          })
+          .catch(err => {
+            if (reqId !== state.reqId) return;
+            setLoading(false);
+            el.stateBox.style.display = 'block';
+            el.stateBox.textContent = 'ERROR: ' + (err && err.message ? err.message : '取得に失敗しました');
+          });
+      }
+
+      // イベント登録
+      el.refreshBtn.addEventListener('click', fetchFeedData);
+
+      el.searchInput.addEventListener('input', () => {
+        state.query = el.searchInput.value;
+        state.displayLimit = PAGE_SIZE;
+        renderArticles();
+      });
+
+      el.unreadToggle.addEventListener('click', () => {
+        state.unreadOnly = !state.unreadOnly;
+        el.unreadToggle.setAttribute('aria-pressed', String(state.unreadOnly));
+        state.displayLimit = PAGE_SIZE;
+        renderArticles();
+      });
+
+      el.compactToggle.addEventListener('click', () => {
+        state.compact = !state.compact;
+        el.compactToggle.setAttribute('aria-pressed', String(state.compact));
+        renderArticles();
+      });
+
+      el.themeBtn.addEventListener('click', () => {
+        const nextIdx = (THEME_MODES.indexOf(state.themeMode) + 1) % THEME_MODES.length;
+        state.themeMode = THEME_MODES[nextIdx];
+        themeApi.saveThemeMode(state.themeMode);
+        applyTheme();
+      });
+
+      el.loadMoreBtn.addEventListener('click', () => {
+        state.displayLimit += PAGE_SIZE;
+        renderArticles();
+      });
+
+      el.markAllReadBtn.addEventListener('click', () => {
+        const filtered = getFilteredArticles();
+        filtered.forEach(item => {
+          if (item.url) state.readUrls.add(item.url);
+        });
+        saveReadState();
+        renderArticles();
+      });
+
+      // 初期化＆1分ごとのテーマ自動更新
+      applyTheme();
+      setInterval(applyTheme, 60000);
+      renderDotRing();
+      loadReadState();
+      fetchFeedData();
+    })();
+  </script>
+</body>
+</html>
