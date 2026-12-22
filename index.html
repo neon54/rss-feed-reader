@@ -1562,8 +1562,8 @@
       });
 
       el.markAllReadBtn.addEventListener('click', () => {
-        const filtered = getFilteredArticles();
-        filtered.forEach(item => {
+        const visible = getFilteredArticles().slice(0, state.displayLimit);
+        visible.forEach(item => {
           if (item.url) state.readUrls.add(item.url);
         });
         saveReadState();
